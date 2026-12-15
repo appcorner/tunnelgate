@@ -25,7 +25,11 @@ from .schemas import (
     UpdateTunnelRequest,
 )
 from .security import generate_token, hash_token, is_valid_hostname, verify_admin_key
-from .services.config_generator import build_client_config, write_traefik_config
+from .services.config_generator import (
+    build_client_config,
+    write_traefik_agent_config,
+    write_traefik_config,
+)
 from .services.realtime import RealtimeHub
 
 
@@ -129,6 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(bind=engine)
         with session_factory() as db:
+            write_traefik_agent_config(cfg)
             _sync_traefik(db, cfg)
         yield
         engine.dispose()
@@ -375,6 +380,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Hostname must be inside {cfg.base_domain}.",
+                )
+            if cfg.agent_domain and host == cfg.agent_domain:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Hostname {host} is reserved for the agent endpoint.",
                 )
             existing = db.scalar(
                 select(Tunnel.id).where(Tunnel.protocol == "http", Tunnel.public_host == host)

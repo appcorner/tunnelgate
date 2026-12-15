@@ -90,3 +90,36 @@ def write_traefik_config(http_tunnels: Iterable[Tunnel], settings: Settings) -> 
     temp_path.write_text("\n".join(lines), encoding="utf-8")
     os.replace(temp_path, output_path)
     return output_path
+
+
+def write_traefik_agent_config(settings: Settings) -> Path | None:
+    target_dir = settings.traefik_dynamic_dir.strip()
+    agent_domain = settings.agent_domain.strip().lower()
+    if not target_dir or not agent_domain:
+        return None
+
+    dir_path = Path(target_dir)
+    dir_path.mkdir(parents=True, exist_ok=True)
+
+    lines = [
+        "http:",
+        "  routers:",
+        "    tunnelgate-agent-api:",
+        f'      rule: "Host(`{agent_domain}`) && (Path(`/agent/config`) || Path(`/agent/heartbeat`))"',
+        "      entryPoints: [websecure]",
+        "      service: tunnelgate-api",
+        "      tls:",
+        "        certResolver: le",
+        "  services:",
+        "    tunnelgate-api:",
+        "      loadBalancer:",
+        "        servers:",
+        '          - url: "http://tunnelgate:8080"',
+        "",
+    ]
+
+    output_path = dir_path / "agent.yml"
+    temp_path = dir_path / "agent.yml.tmp"
+    temp_path.write_text("\n".join(lines), encoding="utf-8")
+    os.replace(temp_path, output_path)
+    return output_path

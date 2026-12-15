@@ -29,7 +29,9 @@ Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**
 ├── dashboard/       # React + TypeScript + Vite SPA
 ├── agent/           # Rust lifecycle agent + FRPC Docker setup for private servers
 ├── deploy/          # FRPS container & Traefik dynamic routes
-├── docs/schema.sql  # SQLite schema reference
+├── docs/
+│   ├── network-diagram.md  # Data plane & control plane network diagrams
+│   └── schema.sql          # SQLite schema reference
 └── docker-compose.yml
 ```
 
@@ -79,6 +81,26 @@ Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**
    ```
 
 5. Add HTTP or TCP tunnels in the Dashboard. The Rust agent automatically polls, validates with `frpc verify`, reloads `frpc`, and reports status via `/agent/heartbeat`.
+
+## Google Colab Setup (No Docker)
+
+Google Colab runtimes do not run Docker. Use [agent/colab_connect.py](agent/colab_connect.py) (standard-library Python only) to download `frpc`, sync config, auto-restart, and send heartbeats:
+
+1. In the Dashboard, register a Private Server (e.g. `colab-gpu`) and create an HTTP tunnel pointing to your Colab app port (e.g. `127.0.0.1:7860` for Gradio or `127.0.0.1:8000` for FastAPI).
+2. In Colab **Secrets** (key icon on the left sidebar), add:
+   - `TUNNELGATE_URL` = `https://agent.example.com`
+   - `TUNNELGATE_TOKEN` = `<registration-token>`
+3. Copy `agent/colab_connect.py` into your Colab session (or mount from Drive/Git) and run in a cell:
+
+   ```python
+   from colab_connect import start_tunnelgate
+
+   tg = start_tunnelgate()
+   # Check FRPC logs anytime:
+   # print(tg.tail_logs())
+   # Stop when finished:
+   # tg.stop()
+   ```
 
 ## Local Development
 

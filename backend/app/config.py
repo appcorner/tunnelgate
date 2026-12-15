@@ -12,6 +12,7 @@ class Settings:
     public_tcp_start: int
     public_tcp_end: int
     base_domain: str
+    agent_domain: str
     traefik_dynamic_dir: str
     database_path: str
     static_dir: str
@@ -26,6 +27,7 @@ class Settings:
             public_tcp_start=int(os.getenv("TG_PUBLIC_TCP_START", "10000")),
             public_tcp_end=int(os.getenv("TG_PUBLIC_TCP_END", "10100")),
             base_domain=os.getenv("TG_BASE_DOMAIN", "").strip().lower(),
+            agent_domain=os.getenv("TG_AGENT_DOMAIN", "").strip().lower(),
             traefik_dynamic_dir=os.getenv("TG_TRAEFIK_DYNAMIC_DIR", ""),
             database_path=os.getenv("TG_DATABASE_PATH", "./data/tunnelgate.db"),
             static_dir=os.getenv(

@@ -26,6 +26,7 @@ services:
       TG_PUBLIC_TCP_START: "10000"
       TG_PUBLIC_TCP_END: "10100"
       TG_BASE_DOMAIN: ${BASE_DOMAIN}
+      TG_AGENT_DOMAIN: ${AGENT_DOMAIN:-}
       TG_TRAEFIK_DYNAMIC_DIR: /traefik-dynamic
       TG_DATABASE_PATH: /data/tunnelgate.db
     volumes:

@@ -19,6 +19,7 @@ def make_client(tmp_path: Path) -> tuple[TestClient, Path]:
         public_tcp_start=10000,
         public_tcp_end=10100,
         base_domain="example.com",
+        agent_domain="agent.example.com",
         traefik_dynamic_dir=str(traefik_dir),
         database_path=str(tmp_path / "tunnelgate.db"),
         static_dir=str(tmp_path / "no-static"),
@@ -34,6 +35,7 @@ def test_full_lifecycle(tmp_path: Path):
     with client:
         assert client.get("/healthz").status_code == 200
         assert client.get("/api/overview").status_code == 401
+        assert "Host(`agent.example.com`)" in (traefik_dir / "agent.yml").read_text(encoding="utf-8")
 
         # Create server
         res = client.post(
@@ -76,6 +78,21 @@ def test_full_lifecycle(tmp_path: Path):
             },
         )
         assert bad_domain.status_code == 400
+
+        # Reject hostname reserved for AGENT_DOMAIN
+        reserved_domain = client.post(
+            "/api/tunnels",
+            headers=headers,
+            json={
+                "server_id": server_id,
+                "name": "agent-collision",
+                "protocol": "http",
+                "public_host": "agent.example.com",
+                "local_host": "127.0.0.1",
+                "local_port": 8080,
+            },
+        )
+        assert reserved_domain.status_code == 409
 
         # Create TCP tunnel (auto-assigned port)
         tcp_res = client.post(
