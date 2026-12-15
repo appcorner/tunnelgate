@@ -1,0 +1,20 @@
+[package]
+name = "tunnelgate-agent"
+version = "0.2.0"
+edition = "2021"
+description = "Lightweight Rust lifecycle and config-sync agent for TunnelGate + FRPC"
+
+[dependencies]
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.10"
+tokio = { version = "1.43", features = ["macros", "process", "rt-multi-thread", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

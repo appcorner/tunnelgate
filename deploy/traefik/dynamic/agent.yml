@@ -1,0 +1,13 @@
+http:
+  routers:
+    tunnelgate-agent-api:
+      rule: "Host(`agent.example.com`) && (Path(`/agent/config`) || Path(`/agent/heartbeat`))"
+      entryPoints: [websecure]
+      service: tunnelgate-api
+      tls:
+        certResolver: le
+  services:
+    tunnelgate-api:
+      loadBalancer:
+        servers:
+          - url: "http://tunnelgate:8080"

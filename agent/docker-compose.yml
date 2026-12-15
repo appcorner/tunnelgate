@@ -1,0 +1,14 @@
+services:
+  tunnelgate-agent:
+    build:
+      context: .
+      args:
+        FRP_VERSION: ${FRP_VERSION:-v0.61.1}
+    environment:
+      TUNNELGATE_URL: ${TUNNELGATE_URL}
+      TUNNELGATE_TOKEN: ${TUNNELGATE_TOKEN}
+      CONFIG_POLL_SECONDS: ${CONFIG_POLL_SECONDS:-20}
+      HEARTBEAT_SECONDS: ${HEARTBEAT_SECONDS:-30}
+      RUST_LOG: ${RUST_LOG:-tunnelgate_agent=info}
+    network_mode: ${AGENT_NETWORK_MODE:-host}
+    restart: unless-stopped

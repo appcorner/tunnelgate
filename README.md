@@ -1,0 +1,112 @@
+# TunnelGate v0.2
+
+Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**, **SQLite (WAL)**, **React + TypeScript**, **Rust Agent**, **FRP**, and **Traefik**.
+
+## Architecture
+
+| Component | Technology | Role |
+| --- | --- | --- |
+| Public Gateway | Traefik v3 | TLS termination (ACME), HTTP/HTTPS domain routing, restricted agent API exposure |
+| Tunnel Engine | FRP (`frps` / `frpc`) | Outbound persistent encrypted tunnels (HTTP virtual host + raw TCP ports) |
+| Control Plane | Python 3.12 + FastAPI + SQLAlchemy | Admin API, Agent config/heartbeat API, WebSocket real-time updates, Traefik YAML generator |
+| Database | SQLite (WAL mode) | Embedded single-file persistence (`servers`, `tunnels`, `agent_status`, `audit_logs`) — no DB container needed |
+| Dashboard | React + TypeScript (Vite) | Real-time SPA served directly by the Control Plane container |
+| Private Agent | Rust (`tunnelgate-agent`) + `frpc` | Low-memory binary supervising `frpc`, config sync with `frpc verify`, heartbeat, auto-restart |
+
+## Network & Security Model
+
+- **`dmz` network**: Traefik only, publishing public ports `80` and `443`.
+- **`internal` network (`internal: true`)**: `frps`, `tunnelgate`, and `traefik`.
+- **Admin Dashboard / API**: Bound to `127.0.0.1:8081` on the VPS only. Access securely via SSH local port forwarding.
+- **Agent Endpoints**: Only `/agent/config` and `/agent/heartbeat` are exposed via Traefik on `AGENT_DOMAIN` (HTTPS) and authenticated with per-server SHA-256 hashed Bearer tokens.
+- **FRP**: Control port `7000` (TLS forced) and TCP endpoint range `10000-10100` are published on the VPS. Private servers need outbound TCP `7000` and HTTPS `443` only (no inbound firewall rules).
+
+## Repository Layout
+
+```text
+.
+├── backend/         # FastAPI control plane, SQLite models, WebSocket hub, pytest suite
+├── dashboard/       # React + TypeScript + Vite SPA
+├── agent/           # Rust lifecycle agent + FRPC Docker setup for private servers
+├── deploy/          # FRPS container & Traefik dynamic routes
+├── docs/schema.sql  # SQLite schema reference
+└── docker-compose.yml
+```
+
+## Quick Start (VPS)
+
+1. Copy `.env.example` to `.env` and set strong unique secrets:
+
+   ```bash
+   cp .env.example .env
+   openssl rand -hex 32   # TG_ADMIN_KEY
+   openssl rand -hex 32   # TG_FRP_TOKEN
+   ```
+
+2. Edit `.env` to set `FRP_SERVER_ADDR`, `BASE_DOMAIN`, `ACME_EMAIL`, and `AGENT_DOMAIN`.
+3. Create DNS A/AAAA records pointing to your VPS for `agent.example.com` (update `deploy/traefik/dynamic/agent.yml` if using another hostname) and any HTTP tunnel domains.
+4. Start the 3-container VPS stack:
+
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f tunnelgate
+   ```
+
+5. Open the Dashboard securely via SSH port forwarding:
+
+   ```bash
+   ssh -L 8081:127.0.0.1:8081 user@YOUR_VPS
+   ```
+
+   Browse to `http://127.0.0.1:8081` and enter `TG_ADMIN_KEY` (stored only in browser memory for the current tab).
+
+## Private Server Setup (Rust Agent + FRPC)
+
+1. In the Dashboard, register a new Private Server and copy its one-time registration token.
+2. On the private server, copy the `agent/` directory and create `.env` from `agent/.env.example`:
+
+   ```bash
+   cd agent
+   cp .env.example .env
+   ```
+
+3. Set `TUNNELGATE_URL=https://agent.example.com` and `TUNNELGATE_TOKEN=<registration-token>`.
+4. Start the Rust Agent + FRPC container:
+
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f tunnelgate-agent
+   ```
+
+5. Add HTTP or TCP tunnels in the Dashboard. The Rust agent automatically polls, validates with `frpc verify`, reloads `frpc`, and reports status via `/agent/heartbeat`.
+
+## Local Development
+
+### Backend (FastAPI + SQLite)
+
+```bash
+cd backend
+python -m venv .venv
+# activate venv, then:
+pip install -r requirements.txt
+pytest
+```
+
+### Dashboard (React + Vite)
+
+```bash
+cd dashboard
+npm install
+npm run dev
+```
+
+## Operations & Backups
+
+- SQLite database is stored in the `tgdata` Docker volume (`/data/tunnelgate.db`) in WAL mode.
+- Back up safely using SQLite's online backup command:
+
+  ```bash
+  docker compose exec tunnelgate python -c "import sqlite3; src=sqlite3.connect('/data/tunnelgate.db'); dst=sqlite3.connect('/data/backup.db'); src.backup(dst); dst.close(); src.close()"
+  ```
+
+- Never commit `.env`, `agent/.env`, tokens, certificates, or `.db` files.
