@@ -25,6 +25,7 @@ import platform
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -289,9 +290,13 @@ def start_tunnelgate(
     resolved_url = (control_url or _get_secret_or_env("TUNNELGATE_URL")).strip()
     resolved_token = (token or _get_secret_or_env("TUNNELGATE_TOKEN")).strip()
     if not resolved_url:
-        raise ValueError("Set control_url or TUNNELGATE_URL (in Colab Secrets or env).")
+        raise ValueError(
+            "Set control_url or TUNNELGATE_URL (in Colab Secrets with Notebook access enabled, or env)."
+        )
     if not resolved_token:
-        raise ValueError("Set token or TUNNELGATE_TOKEN (in Colab Secrets or env).")
+        raise ValueError(
+            "Set token or TUNNELGATE_TOKEN (in Colab Secrets with Notebook access enabled, or env)."
+        )
 
     agent = ColabTunnelAgent(
         control_url=resolved_url,
@@ -303,7 +308,7 @@ def start_tunnelgate(
     return agent.start()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "ipykernel" not in sys.modules:
     agent = start_tunnelgate()
     print("[tunnelgate-colab] Running in foreground. Press Ctrl+C to stop.")
     try:
