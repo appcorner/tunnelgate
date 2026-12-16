@@ -1,6 +1,34 @@
 # TunnelGate v0.2
 
-Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**, **SQLite (WAL)**, **React + TypeScript**, **Rust Agent**, **FRP**, and **Traefik**.
+**Self-hosted, lightweight reverse-tunnel control plane** — expose private apps, home labs, and **Google Colab GPUs** securely to the public internet with **zero inbound ports**.
+
+Built with **FastAPI (Python)**, **SQLite (WAL)**, **React + TypeScript**, **Rust Agent**, **FRP**, and **Traefik / Caddy**.
+
+![TunnelGate Architecture Infographic](docs/images/tunnelgate-infographic.jpg)
+
+---
+
+## Why TunnelGate?
+
+Need a self-hosted alternative to ngrok or Cloudflare Tunnel that you **100% own and control** on your own VPS? **TunnelGate** turns any lightweight VPS into a full-featured reverse-tunnel gateway with a real-time web dashboard—without opening a single inbound port on your private network or running a heavy database stack.
+
+### Key Highlights
+
+- **Zero Inbound Ports:** Private servers and notebooks connect *outbound* over forced TLS (`:7000`) and HTTPS (`:443`). Works effortlessly behind NAT, CGNAT, and strict corporate firewalls.
+- **Ultra-Lightweight Stack:** A single-file **SQLite (WAL)** database (no separate DB container) paired with a low-memory **Rust Agent (`tunnelgate-agent`)** that auto-verifies configs with `frpc verify`, auto-reloads, and self-heals.
+- **Google Colab GPU Ready (No Docker):** Publish Gradio, Streamlit, or FastAPI AI/ML demos directly from Google Colab using a zero-dependency Python helper (`agent/colab_connect.py`).
+- **Auto-HTTPS & Raw TCP:** Automatic Let's Encrypt TLS certificates and domain routing via **Traefik v3** (or plug into your existing **Caddy** instance), plus raw TCP port forwarding (`10000-10100`).
+- **Security-First by Design:** Admin Dashboard & API are locked to `127.0.0.1:8081` (SSH tunnel access only), isolated `dmz`/`internal` Docker networks, and per-server SHA-256 hashed Bearer tokens.
+
+### How It Works
+
+1. **Public Internet -> Your VPS:** End users hit your custom domain over `HTTPS :443` (handled by Traefik/Caddy with auto-TLS) or connect directly to raw TCP endpoints (`:10000-10100`).
+2. **Control Plane & Tunnel Engine:** Traffic is routed to `FRPS`, while the **FastAPI + React** Control Plane manages servers, pushes live dashboard updates via WebSocket, and atomically writes Traefik routing YAML.
+3. **Private Targets (Outbound Only):** Your **Rust Agent + FRPC** (on Docker/Linux) or **Python script** (on Google Colab) initiates an encrypted outbound TLS tunnel to `FRPS` and syncs configuration over HTTPS—forwarding traffic seamlessly to local services (`127.0.0.1`).
+
+> **Ideal Use Cases:** Hosting Home Lab services behind CGNAT • Sharing live AI/LLM & Gradio demos from Google Colab GPUs • Exposing internal staging APIs & webhooks • Managing multi-server reverse tunnels from one unified dashboard.
+
+---
 
 ## Architecture
 
@@ -30,8 +58,10 @@ Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**
 ├── agent/           # Rust lifecycle agent + FRPC Docker setup for private servers
 ├── deploy/          # FRPS container & Traefik dynamic routes
 ├── docs/
-│   ├── network-diagram.md  # Data plane & control plane network diagrams
-│   └── schema.sql          # SQLite schema reference
+│   ├── images/
+│   │   └── tunnelgate-infographic.jpg  # High-level architecture infographic
+│   ├── network-diagram.md              # Data plane & control plane network diagrams
+│   └── schema.sql                      # SQLite schema reference
 └── docker-compose.yml
 ```
 
