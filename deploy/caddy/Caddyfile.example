@@ -1,0 +1,18 @@
+# Append this snippet to your existing Caddyfile when using docker-compose.caddy.yml
+# Replace example.com domains with your own AGENT_DOMAIN and HTTP tunnel domains.
+
+# 1) Agent API only (/agent/config and /agent/heartbeat)
+agent.gw.example.com {
+    @agent path /agent/config /agent/heartbeat
+    handle @agent {
+        reverse_proxy tunnelgate-api:8080
+    }
+    handle {
+        respond "Forbidden" 403
+    }
+}
+
+# 2) HTTP Tunnel domains (add each domain, or use wildcard TLS with a DNS plugin)
+colab.gw.example.com {
+    reverse_proxy tunnelgate-frps:8080
+}

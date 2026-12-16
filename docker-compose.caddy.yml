@@ -1,0 +1,22 @@
+# Compose override for VPS hosts that already run Caddy on ports 80/443.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d
+services:
+  frps:
+    networks:
+      internal: {}
+      caddy_ext:
+        aliases:
+          - tunnelgate-frps
+
+  tunnelgate:
+    networks:
+      internal: {}
+      caddy_ext:
+        aliases:
+          - tunnelgate-api
+
+networks:
+  caddy_ext:
+    external: true
+    name: ${CADDY_NETWORK:-caddy_net}

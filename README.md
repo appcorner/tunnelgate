@@ -47,12 +47,22 @@ Self-hosted, lightweight reverse-tunnel control plane using **FastAPI (Python)**
 
 2. Edit `.env` to set `FRP_SERVER_ADDR`, `BASE_DOMAIN`, `ACME_EMAIL`, and `AGENT_DOMAIN`.
 3. Create DNS A/AAAA records pointing to your VPS for `agent.example.com` (update `deploy/traefik/dynamic/agent.yml` if using another hostname) and any HTTP tunnel domains.
-4. Start the 3-container VPS stack:
+4. Start the VPS stack:
 
-   ```bash
-   docker compose up -d --build
-   docker compose logs -f tunnelgate
-   ```
+   - **Standalone VPS (with bundled Traefik on ports 80/443):**
+
+     ```bash
+     docker compose --profile traefik up -d --build
+     docker compose logs -f tunnelgate
+     ```
+
+   - **VPS with an existing Caddy container (e.g. shared `caddy_net`):**
+
+     ```bash
+     docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build
+     ```
+
+     Then append the routes from [deploy/caddy/Caddyfile.example](deploy/caddy/Caddyfile.example) to your `Caddyfile` and reload Caddy.
 
 5. Open the Dashboard securely via SSH port forwarding:
 

@@ -44,6 +44,7 @@ services:
 
   traefik:
     image: traefik:${TRAEFIK_VERSION:-v3.3}
+    profiles: ["traefik"]
     command:
       - --providers.file.directory=/etc/traefik/dynamic
       - --providers.file.watch=true
