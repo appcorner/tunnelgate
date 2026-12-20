@@ -32,7 +32,9 @@ agent.gw.example.com {
 
 # 2) Public HTTP Tunnel domain (no gateway auth)
 colab.gw.example.com {
-    reverse_proxy tunnelgate-frps:8080
+    reverse_proxy tunnelgate-frps:8080 {
+        flush_interval -1
+    }
 }
 
 # 3) Protected HTTP Tunnel domain (IP allowlist + Bearer token ForwardAuth)
@@ -43,5 +45,7 @@ mcp.gw.example.com {
         uri /internal/tunnel-auth
         header_up X-Forwarded-Host {host}
     }
-    reverse_proxy tunnelgate-frps:8080
+    reverse_proxy tunnelgate-frps:8080 {
+        flush_interval -1
+    }
 }

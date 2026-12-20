@@ -250,9 +250,15 @@ def build_caddy_config(http_tunnels: Iterable[Tunnel], settings: Settings) -> st
                     "    }",
                 ]
             )
-        lines.append(f"    reverse_proxy {upstream_frps}")
-        lines.append("}")
-        lines.append("")
+        lines.extend(
+            [
+                f"    reverse_proxy {upstream_frps} {{",
+                "        flush_interval -1",
+                "    }",
+                "}",
+                "",
+            ]
+        )
 
     return "\n".join(lines)
 

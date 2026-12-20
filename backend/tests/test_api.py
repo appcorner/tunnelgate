@@ -220,6 +220,7 @@ def test_tunnel_auth_ip_allowlist_and_server_disable(tmp_path: Path):
         assert "@blocked not remote_ip 203.0.113.10/32" in caddy_conf
         assert "forward_auth tunnelgate-api:8080 {" in caddy_conf
         assert "header_up X-Forwarded-Host {host}" in caddy_conf
+        assert "flush_interval -1" in caddy_conf
 
         # ForwardAuth checks
         assert client.get("/internal/tunnel-auth", headers={"X-Forwarded-Host": "mcp.example.com"}).status_code == 401
