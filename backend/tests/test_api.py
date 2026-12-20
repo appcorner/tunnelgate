@@ -273,6 +273,35 @@ def test_tunnel_auth_ip_allowlist_and_server_disable(tmp_path: Path):
             == 200
         )
 
+        # Updating allowed_cidrs on HTTP tunnel works without AttributeError (regression test)
+        patch_http = client.patch(
+            f"/api/tunnels/{tunnel_id}",
+            headers=headers,
+            json={"allowed_cidrs": "198.51.100.0/24"},
+        )
+        assert patch_http.status_code == 200
+        assert patch_http.json()["allowed_cidrs"] == "198.51.100.0/24"
+        assert "@blocked not remote_ip 198.51.100.0/24" in (caddy_dir / "tunnelgate.caddy").read_text(encoding="utf-8")
+
+        # Updating allowed_cidrs on TCP tunnel returns 400 (not 500)
+        tcp_srv = client.post(
+            "/api/tunnels",
+            headers=headers,
+            json={
+                "server_id": server_id,
+                "name": "tcp-no-cidr",
+                "protocol": "tcp",
+                "local_host": "127.0.0.1",
+                "local_port": 5432,
+            },
+        ).json()
+        patch_tcp = client.patch(
+            f"/api/tunnels/{tcp_srv['id']}",
+            headers=headers,
+            json={"allowed_cidrs": "198.51.100.0/24"},
+        )
+        assert patch_tcp.status_code == 400
+
 
 def test_frps_http_plugin_per_server_auth(tmp_path: Path):
     client, _traefik_dir, _caddy_dir = make_client(tmp_path)

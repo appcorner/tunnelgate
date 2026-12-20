@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import hmac
@@ -133,7 +134,7 @@ def _ensure_tunnel_columns(engine) -> None:
             conn.execute(text("ALTER TABLE tunnels ADD COLUMN allowed_cidrs TEXT"))
 
 
-def _sync_traefik(db: Session, settings: Settings) -> None:
+async def _sync_traefik(db: Session, settings: Settings) -> None:
     http_tunnels = db.scalars(
         select(Tunnel)
         .join(PrivateServer, Tunnel.server_id == PrivateServer.id)
@@ -145,7 +146,7 @@ def _sync_traefik(db: Session, settings: Settings) -> None:
     ).all()
     write_traefik_config(http_tunnels, settings)
     if write_caddy_config(http_tunnels, settings) is not None:
-        reload_caddy(settings)
+        await asyncio.to_thread(reload_caddy, settings)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -160,7 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _ensure_tunnel_columns(engine)
         with session_factory() as db:
             write_traefik_agent_config(cfg)
-            _sync_traefik(db, cfg)
+            await _sync_traefik(db, cfg)
         yield
         engine.dispose()
 
@@ -448,7 +449,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _record_audit(db, "server.update", "server", server.id, f"Updated server '{server.name}'")
         db.commit()
         if request.is_enabled is not None:
-            _sync_traefik(db, cfg)
+            await _sync_traefik(db, cfg)
             await hub.broadcast("tunnels_updated", {"server_id": server.id})
         await hub.broadcast("servers_updated", {"server_id": server.id})
         return _to_server_dto(server, utcnow())
@@ -488,7 +489,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.delete(server)
         _record_audit(db, "server.delete", "server", server_id, f"Deleted server '{name}'")
         db.commit()
-        _sync_traefik(db, cfg)
+        await _sync_traefik(db, cfg)
         await hub.broadcast("servers_updated", {"server_id": server_id})
         await hub.broadcast("tunnels_updated", {})
         return Response(status_code=204)
@@ -600,7 +601,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"Created {tunnel.protocol.upper()} tunnel '{tunnel.name}' ({endpoint_desc} -> {tunnel.local_host}:{tunnel.local_port})",
         )
         db.commit()
-        _sync_traefik(db, cfg)
+        await _sync_traefik(db, cfg)
         await hub.broadcast("tunnels_updated", {"tunnel_id": tunnel.id})
         return _to_tunnel_dto(tunnel, server.name, access_token=raw_tunnel_token)
 
@@ -621,11 +622,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tunnel.local_host = request.local_host.strip()
         if request.local_port is not None:
             tunnel.local_port = request.local_port
-        if request.allowed_cidrs and request.protocol != "http":
-            raise HTTPException(
-                status_code=400,
-                detail="IP allowlist (allowed_cidrs) is supported on HTTP tunnels only.",
-            )
 
         raw_tunnel_token: str | None = None
         if request.auth_mode is not None:
@@ -649,7 +645,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         _record_audit(db, "tunnel.update", "tunnel", tunnel.id, f"Updated tunnel '{tunnel.name}'")
         db.commit()
-        _sync_traefik(db, cfg)
+        await _sync_traefik(db, cfg)
         await hub.broadcast("tunnels_updated", {"tunnel_id": tunnel.id})
         return _to_tunnel_dto(tunnel, tunnel.server.name, access_token=raw_tunnel_token)
 
@@ -679,7 +675,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.delete(tunnel)
         _record_audit(db, "tunnel.delete", "tunnel", tunnel_id, f"Deleted tunnel '{name}'")
         db.commit()
-        _sync_traefik(db, cfg)
+        await _sync_traefik(db, cfg)
         await hub.broadcast("tunnels_updated", {"tunnel_id": tunnel_id})
         return Response(status_code=204)
 

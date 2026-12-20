@@ -15,6 +15,8 @@ services:
       TG_CADDY_UPSTREAM_FRPS: tunnelgate-frps:8080
       TG_CADDY_UPSTREAM_API: tunnelgate-api:8080
       # Optional: enable zero-downtime hot-reload via Caddy Admin API
+      # Security: Caddy Admin (/load) has no built-in auth — keep caddy_net isolated
+      # to trusted containers only and never expose port 2019 publicly.
       # TG_CADDY_ADMIN_URL: http://caddy:2019
       # TG_CADDY_MAIN_CADDYFILE: /etc/caddy/Caddyfile
     volumes:
