@@ -50,6 +50,9 @@ class Tunnel(Base):
     public_port: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
     local_host: Mapped[str] = mapped_column(String(255), nullable=False, default="127.0.0.1")
     local_port: Mapped[int] = mapped_column(Integer, nullable=False)
+    auth_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="none")  # "none" | "bearer"
+    auth_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    allowed_cidrs: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

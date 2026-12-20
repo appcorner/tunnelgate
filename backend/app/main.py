@@ -1,11 +1,12 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import hmac
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, joinedload
 
 from .config import Settings
@@ -27,6 +28,8 @@ from .schemas import (
 from .security import generate_token, hash_token, is_valid_hostname, verify_admin_key
 from .services.config_generator import (
     build_client_config,
+    reload_caddy,
+    write_caddy_config,
     write_traefik_agent_config,
     write_traefik_config,
 )
@@ -80,7 +83,7 @@ def _to_server_dto(server: PrivateServer, now: datetime) -> ServerDto:
     )
 
 
-def _to_tunnel_dto(tunnel: Tunnel, server_name: str) -> TunnelDto:
+def _to_tunnel_dto(tunnel: Tunnel, server_name: str, access_token: str | None = None) -> TunnelDto:
     return TunnelDto(
         id=tunnel.id,
         name=tunnel.name,
@@ -91,6 +94,9 @@ def _to_tunnel_dto(tunnel: Tunnel, server_name: str) -> TunnelDto:
         public_port=tunnel.public_port,
         local_host=tunnel.local_host,
         local_port=tunnel.local_port,
+        auth_mode=getattr(tunnel, "auth_mode", "none"),
+        allowed_cidrs=getattr(tunnel, "allowed_cidrs", None),
+        access_token=access_token,
         is_enabled=tunnel.is_enabled,
         created_utc=_as_utc(tunnel.created_utc) or utcnow(),
     )
@@ -116,11 +122,30 @@ def _record_audit(
     )
 
 
+def _ensure_tunnel_columns(engine) -> None:
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(tunnels)")).fetchall()}
+        if "auth_mode" not in cols:
+            conn.execute(text("ALTER TABLE tunnels ADD COLUMN auth_mode VARCHAR(20) NOT NULL DEFAULT 'none'"))
+        if "auth_token_hash" not in cols:
+            conn.execute(text("ALTER TABLE tunnels ADD COLUMN auth_token_hash VARCHAR(64)"))
+        if "allowed_cidrs" not in cols:
+            conn.execute(text("ALTER TABLE tunnels ADD COLUMN allowed_cidrs TEXT"))
+
+
 def _sync_traefik(db: Session, settings: Settings) -> None:
     http_tunnels = db.scalars(
-        select(Tunnel).where(Tunnel.protocol == "http", Tunnel.is_enabled.is_(True))
+        select(Tunnel)
+        .join(PrivateServer, Tunnel.server_id == PrivateServer.id)
+        .where(
+            Tunnel.protocol == "http",
+            Tunnel.is_enabled.is_(True),
+            PrivateServer.is_enabled.is_(True),
+        )
     ).all()
     write_traefik_config(http_tunnels, settings)
+    if write_caddy_config(http_tunnels, settings) is not None:
+        reload_caddy(settings)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -132,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         Base.metadata.create_all(bind=engine)
+        _ensure_tunnel_columns(engine)
         with session_factory() as db:
             write_traefik_agent_config(cfg)
             _sync_traefik(db, cfg)
@@ -174,17 +200,143 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def healthz():
         return {"status": "ok", "version": "0.2.0"}
 
+    @app.get("/internal/tunnel-auth")
+    def internal_tunnel_auth(
+        x_forwarded_host: str | None = Header(default=None, alias="X-Forwarded-Host"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        db: Session = Depends(get_db),
+    ):
+        host = (x_forwarded_host or "").split(",")[0].split(":")[0].strip().lower()
+        if not host:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing forwarded host")
+
+        tunnel = db.scalar(
+            select(Tunnel)
+            .join(PrivateServer, Tunnel.server_id == PrivateServer.id)
+            .where(
+                Tunnel.protocol == "http",
+                Tunnel.public_host == host,
+                Tunnel.is_enabled.is_(True),
+                PrivateServer.is_enabled.is_(True),
+            )
+        )
+        if tunnel is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Tunnel not active")
+
+        if tunnel.auth_mode != "bearer":
+            return {"status": "ok"}
+
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
+
+        raw_token = authorization[7:].strip()
+        if not raw_token or not tunnel.auth_token_hash:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid tunnel token")
+
+        if not hmac.compare_digest(hash_token(raw_token), tunnel.auth_token_hash):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid tunnel token")
+
+        return {"status": "ok"}
+
+    def _authenticate_frps_server(db: Session, server_id: str | None, metas: dict | None) -> PrivateServer | None:
+        if not server_id or not isinstance(metas, dict):
+            return None
+        raw_token = metas.get("token")
+        if not isinstance(raw_token, str) or not raw_token.strip():
+            return None
+        server = db.scalar(
+            select(PrivateServer)
+            .options(joinedload(PrivateServer.tunnels))
+            .where(PrivateServer.id == server_id.strip(), PrivateServer.is_enabled.is_(True))
+        )
+        if server is None:
+            return None
+        if not hmac.compare_digest(hash_token(raw_token.strip()), server.token_hash):
+            return None
+        return server
+
+    @app.post("/internal/frps-plugin")
+    async def internal_frps_plugin(
+        request: Request,
+        op: str = Query(default=""),
+        db: Session = Depends(get_db),
+    ):
+        try:
+            body = await request.json()
+        except Exception:
+            return {"reject": True, "reject_reason": "Invalid JSON payload"}
+
+        content = body.get("content") if isinstance(body, dict) else None
+        if not isinstance(content, dict):
+            return {"reject": True, "reject_reason": "Missing content"}
+
+        if op == "Login":
+            server = _authenticate_frps_server(db, content.get("user"), content.get("metas"))
+            if server is None:
+                return {"reject": True, "reject_reason": "Invalid or disabled server credentials"}
+            return {"reject": False, "unchange": True}
+
+        if op == "NewProxy":
+            user_info = content.get("user")
+            if not isinstance(user_info, dict):
+                return {"reject": True, "reject_reason": "Missing user info"}
+            server = _authenticate_frps_server(db, user_info.get("user"), user_info.get("metas"))
+            if server is None:
+                return {"reject": True, "reject_reason": "Invalid or disabled server credentials"}
+
+            proxy_type = str(content.get("proxy_type") or "").strip().lower()
+            if proxy_type not in ("http", "tcp"):
+                return {"reject": True, "reject_reason": f"Unsupported proxy type: {proxy_type}"}
+
+            raw_proxy_name = str(content.get("proxy_name") or "").strip()
+            prefix = f"{server.id}."
+            proxy_name = raw_proxy_name[len(prefix):] if raw_proxy_name.startswith(prefix) else raw_proxy_name
+
+            matched_tunnel = None
+            for t in server.tunnels:
+                expected_name = f"tg-{t.id.replace('-', '')}"
+                if t.is_enabled and t.protocol == proxy_type and proxy_name == expected_name:
+                    matched_tunnel = t
+                    break
+
+            if matched_tunnel is None:
+                return {"reject": True, "reject_reason": "Proxy not authorized for this server"}
+
+            if proxy_type == "http":
+                domains = content.get("custom_domains")
+                if (
+                    not isinstance(domains, list)
+                    or len(domains) != 1
+                    or str(domains[0]).strip().lower() != (matched_tunnel.public_host or "").lower()
+                ):
+                    return {"reject": True, "reject_reason": "Domain not authorized for this proxy"}
+            else:
+                remote_port = content.get("remote_port")
+                if remote_port != matched_tunnel.public_port:
+                    return {"reject": True, "reject_reason": "Remote port not authorized for this proxy"}
+
+            return {"reject": False, "unchange": True}
+
+        return {"reject": True, "reject_reason": f"Unsupported plugin op: {op}"}
+
     # ---------------- Agent Endpoints ----------------
 
     @app.get("/agent/config", response_class=PlainTextResponse)
     async def agent_config(
+        authorization: str | None = Header(default=None, alias="Authorization"),
         server: PrivateServer = Depends(require_agent_server),
         db: Session = Depends(get_db),
     ):
         now = utcnow()
         server.last_seen_utc = now
         tunnels = sorted(server.tunnels, key=lambda t: t.created_utc)
-        toml_text, config_hash = build_client_config(tunnels, cfg)
+        raw_token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+        toml_text, config_hash = build_client_config(
+            tunnels,
+            cfg,
+            server_id=server.id,
+            server_token=raw_token or None,
+        )
         db.commit()
         return PlainTextResponse(
             content=toml_text,
@@ -295,6 +447,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         _record_audit(db, "server.update", "server", server.id, f"Updated server '{server.name}'")
         db.commit()
+        if request.is_enabled is not None:
+            _sync_traefik(db, cfg)
+            await hub.broadcast("tunnels_updated", {"server_id": server.id})
         await hub.broadcast("servers_updated", {"server_id": server.id})
         return _to_server_dto(server, utcnow())
 
@@ -415,6 +570,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             tunnel.public_port = port
 
+        if request.allowed_cidrs and request.protocol != "http":
+            raise HTTPException(
+                status_code=400,
+                detail="IP allowlist (allowed_cidrs) is supported on HTTP tunnels only.",
+            )
+
+        raw_tunnel_token: str | None = None
+        if request.auth_mode == "bearer":
+            if request.protocol != "http":
+                raise HTTPException(status_code=400, detail="Bearer auth is supported on HTTP tunnels only.")
+            raw_tunnel_token = generate_token()
+            tunnel_token_hash = hash_token(raw_tunnel_token)
+        else:
+            tunnel_token_hash = None
+
+        tunnel.auth_mode = request.auth_mode
+        tunnel.auth_token_hash = tunnel_token_hash
+        tunnel.allowed_cidrs = request.allowed_cidrs
+
         db.add(tunnel)
         db.flush()
         endpoint_desc = tunnel.public_host if tunnel.protocol == "http" else f":{tunnel.public_port}"
@@ -428,7 +602,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.commit()
         _sync_traefik(db, cfg)
         await hub.broadcast("tunnels_updated", {"tunnel_id": tunnel.id})
-        return _to_tunnel_dto(tunnel, server.name)
+        return _to_tunnel_dto(tunnel, server.name, access_token=raw_tunnel_token)
 
     @app.patch("/api/tunnels/{tunnel_id}", response_model=TunnelDto, dependencies=[Depends(require_admin)])
     async def update_tunnel(tunnel_id: str, request: UpdateTunnelRequest, db: Session = Depends(get_db)):
@@ -447,6 +621,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tunnel.local_host = request.local_host.strip()
         if request.local_port is not None:
             tunnel.local_port = request.local_port
+        if request.allowed_cidrs and request.protocol != "http":
+            raise HTTPException(
+                status_code=400,
+                detail="IP allowlist (allowed_cidrs) is supported on HTTP tunnels only.",
+            )
+
+        raw_tunnel_token: str | None = None
+        if request.auth_mode is not None:
+            if request.auth_mode == "bearer" and tunnel.protocol != "http":
+                raise HTTPException(status_code=400, detail="Bearer auth is supported on HTTP tunnels only.")
+            if request.auth_mode == "bearer" and tunnel.auth_mode != "bearer":
+                raw_tunnel_token = generate_token()
+                tunnel.auth_token_hash = hash_token(raw_tunnel_token)
+            elif request.auth_mode == "none":
+                tunnel.auth_token_hash = None
+            tunnel.auth_mode = request.auth_mode
+        if "allowed_cidrs" in request.model_fields_set:
+            if request.allowed_cidrs and tunnel.protocol != "http":
+                raise HTTPException(
+                    status_code=400,
+                    detail="IP allowlist (allowed_cidrs) is supported on HTTP tunnels only.",
+                )
+            tunnel.allowed_cidrs = request.allowed_cidrs
         if request.is_enabled is not None:
             tunnel.is_enabled = request.is_enabled
 
@@ -454,7 +651,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.commit()
         _sync_traefik(db, cfg)
         await hub.broadcast("tunnels_updated", {"tunnel_id": tunnel.id})
-        return _to_tunnel_dto(tunnel, tunnel.server.name)
+        return _to_tunnel_dto(tunnel, tunnel.server.name, access_token=raw_tunnel_token)
+
+    @app.post("/api/tunnels/{tunnel_id}/rotate-token", response_model=TunnelDto, dependencies=[Depends(require_admin)])
+    async def rotate_tunnel_token(tunnel_id: str, db: Session = Depends(get_db)):
+        tunnel = db.scalar(
+            select(Tunnel).options(joinedload(Tunnel.server)).where(Tunnel.id == tunnel_id)
+        )
+        if tunnel is None:
+            raise HTTPException(status_code=404, detail="Tunnel not found.")
+        if tunnel.protocol != "http" or tunnel.auth_mode != "bearer":
+            raise HTTPException(status_code=400, detail="Bearer auth is not enabled on this tunnel.")
+
+        raw_tunnel_token = generate_token()
+        tunnel.auth_token_hash = hash_token(raw_tunnel_token)
+        _record_audit(db, "tunnel.rotate_token", "tunnel", tunnel.id, f"Rotated tunnel token for '{tunnel.name}'")
+        db.commit()
+        return _to_tunnel_dto(tunnel, tunnel.server.name, access_token=raw_tunnel_token)
 
     @app.delete("/api/tunnels/{tunnel_id}", status_code=204, dependencies=[Depends(require_admin)])
     async def delete_tunnel(tunnel_id: str, db: Session = Depends(get_db)):
@@ -523,7 +736,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa(full_path: str):
-            if full_path.startswith(("api/", "agent/", "ws")):
+            if full_path.startswith(("api/", "agent/", "internal/", "ws")):
                 raise HTTPException(status_code=404, detail="Not found")
             candidate = static_path / full_path
             if full_path and candidate.is_file():

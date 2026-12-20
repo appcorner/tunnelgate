@@ -16,6 +16,11 @@ class Settings:
     traefik_dynamic_dir: str
     database_path: str
     static_dir: str
+    caddy_config_dir: str = ""
+    caddy_upstream_frps: str = "tunnelgate-frps:8080"
+    caddy_upstream_api: str = "tunnelgate-api:8080"
+    caddy_admin_url: str = ""
+    caddy_main_caddyfile: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -34,4 +39,9 @@ class Settings:
                 "TG_STATIC_DIR",
                 str(Path(__file__).resolve().parent.parent / "static"),
             ),
+            caddy_config_dir=os.getenv("TG_CADDY_CONFIG_DIR", "").strip(),
+            caddy_upstream_frps=os.getenv("TG_CADDY_UPSTREAM_FRPS", "tunnelgate-frps:8080").strip() or "tunnelgate-frps:8080",
+            caddy_upstream_api=os.getenv("TG_CADDY_UPSTREAM_API", "tunnelgate-api:8080").strip() or "tunnelgate-api:8080",
+            caddy_admin_url=os.getenv("TG_CADDY_ADMIN_URL", "").strip().rstrip("/"),
+            caddy_main_caddyfile=os.getenv("TG_CADDY_MAIN_CADDYFILE", "").strip(),
         )

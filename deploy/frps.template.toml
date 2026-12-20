@@ -1,8 +1,12 @@
 bindPort = 7000
 vhostHTTPPort = 8080
-auth.method = "token"
-auth.token = "{{TG_FRP_TOKEN}}"
 transport.tls.force = true
 allowPorts = [{ start = 10000, end = 10100 }]
 log.level = "info"
 log.maxDays = 7
+
+[[httpPlugins]]
+name = "tunnelgate-auth"
+addr = "tunnelgate:8080"
+path = "/internal/frps-plugin"
+ops = ["Login", "NewProxy"]

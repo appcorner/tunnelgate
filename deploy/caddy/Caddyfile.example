@@ -1,4 +1,22 @@
-# Append this snippet to your existing Caddyfile when using docker-compose.caddy.yml
+# Option A (Recommended — Auto-managed by TunnelGate):
+# Mount ./deploy/caddy/generated on the VPS into your Caddy container (read-only),
+# e.g. `- ./deploy/caddy/generated:/etc/caddy/tunnelgate:ro`
+# Then add this single line to your existing Caddyfile:
+#
+#   import /etc/caddy/tunnelgate/*.caddy
+#
+# TunnelGate will automatically write `tunnelgate.caddy` whenever servers or
+# tunnels change, including IP allowlists (`remote_ip`) and Bearer ForwardAuth
+# (`forward_auth tunnelgate-api:8080`).
+#
+# For automatic zero-downtime reload without restarting Caddy, expose Caddy's
+# admin API on the internal Docker network only and set in TunnelGate:
+#   TG_CADDY_ADMIN_URL=http://caddy:2019
+#   TG_CADDY_MAIN_CADDYFILE=/etc/caddy/Caddyfile
+# (and mount your main Caddyfile read-only into the tunnelgate container).
+#
+# ---------------------------------------------------------------------------
+# Option B (Manual Caddyfile snippet):
 # Replace example.com domains with your own AGENT_DOMAIN and HTTP tunnel domains.
 
 # 1) Agent API only (/agent/config and /agent/heartbeat)
@@ -12,7 +30,18 @@ agent.gw.example.com {
     }
 }
 
-# 2) HTTP Tunnel domains (add each domain, or use wildcard TLS with a DNS plugin)
+# 2) Public HTTP Tunnel domain (no gateway auth)
 colab.gw.example.com {
+    reverse_proxy tunnelgate-frps:8080
+}
+
+# 3) Protected HTTP Tunnel domain (IP allowlist + Bearer token ForwardAuth)
+mcp.gw.example.com {
+    @blocked not remote_ip 203.0.113.10/32
+    respond @blocked "Forbidden" 403
+    forward_auth tunnelgate-api:8080 {
+        uri /internal/tunnel-auth
+        header_up X-Forwarded-Host {host}
+    }
     reverse_proxy tunnelgate-frps:8080
 }

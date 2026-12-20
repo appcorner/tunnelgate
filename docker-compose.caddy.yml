@@ -10,6 +10,15 @@ services:
           - tunnelgate-frps
 
   tunnelgate:
+    environment:
+      TG_CADDY_CONFIG_DIR: /caddy-generated
+      TG_CADDY_UPSTREAM_FRPS: tunnelgate-frps:8080
+      TG_CADDY_UPSTREAM_API: tunnelgate-api:8080
+      # Optional: enable zero-downtime hot-reload via Caddy Admin API
+      # TG_CADDY_ADMIN_URL: http://caddy:2019
+      # TG_CADDY_MAIN_CADDYFILE: /etc/caddy/Caddyfile
+    volumes:
+      - ./deploy/caddy/generated:/caddy-generated
     networks:
       internal: {}
       caddy_ext:

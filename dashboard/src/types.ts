@@ -36,6 +36,9 @@ export interface TunnelItem {
   public_port: number | null;
   local_host: string;
   local_port: number;
+  auth_mode: "none" | "bearer" | string;
+  allowed_cidrs: string | null;
+  access_token?: string | null;
   is_enabled: boolean;
   created_utc: string;
 }

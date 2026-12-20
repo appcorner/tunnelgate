@@ -29,6 +29,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issuedToken, setIssuedToken] = useState<CreateServerResponse | null>(null);
+  const [issuedTunnelToken, setIssuedTunnelToken] = useState<{ name: string; token: string } | null>(null);
 
   // Create Server form
   const [serverName, setServerName] = useState("");
@@ -42,6 +43,8 @@ export default function App() {
   const [publicPort, setPublicPort] = useState("");
   const [localHost, setLocalHost] = useState("127.0.0.1");
   const [localPort, setLocalPort] = useState("8080");
+  const [authMode, setAuthMode] = useState<"none" | "bearer">("none");
+  const [allowedCidrs, setAllowedCidrs] = useState("");
 
   const refreshAll = useCallback(async (key: string) => {
     if (!key) return;
@@ -96,6 +99,7 @@ export default function App() {
     setTunnels([]);
     setAuditLogs([]);
     setIssuedToken(null);
+    setIssuedTunnelToken(null);
     setWsConnected(false);
     setError(null);
   };
@@ -155,7 +159,7 @@ export default function App() {
     if (!adminKey || !tunnelServerId) return;
     setError(null);
     try {
-      await api.createTunnel(adminKey, {
+      const created = await api.createTunnel(adminKey, {
         server_id: tunnelServerId,
         name: tunnelName.trim(),
         protocol: tunnelProtocol,
@@ -166,13 +170,36 @@ export default function App() {
             : undefined,
         local_host: localHost.trim(),
         local_port: Number(localPort),
+        auth_mode: tunnelProtocol === "http" ? authMode : "none",
+        allowed_cidrs:
+          tunnelProtocol === "http" && allowedCidrs.trim()
+            ? allowedCidrs.trim()
+            : undefined,
       });
+      if (created.access_token) {
+        setIssuedTunnelToken({ name: created.name, token: created.access_token });
+      }
       setTunnelName("");
       setPublicHost("");
       setPublicPort("");
+      setAuthMode("none");
+      setAllowedCidrs("");
       await refreshAll(adminKey);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create tunnel");
+    }
+  };
+
+  const handleRotateTunnelToken = async (t: TunnelItem) => {
+    if (!window.confirm(`Rotate bearer access token for tunnel "${t.name}"?`)) return;
+    try {
+      const updated = await api.rotateTunnelToken(adminKey, t.id);
+      if (updated.access_token) {
+        setIssuedTunnelToken({ name: updated.name, token: updated.access_token });
+      }
+      await refreshAll(adminKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rotate tunnel token");
     }
   };
 
@@ -266,6 +293,29 @@ export default function App() {
                   Copy Token
                 </button>
                 <button className="btn btn-secondary" onClick={() => setIssuedToken(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {issuedTunnelToken && (
+            <div className="alert alert-token">
+              <div>
+                <strong>One-time Bearer Token for Tunnel: {issuedTunnelToken.name}</strong>
+                <p className="muted">
+                  Send as <code>Authorization: Bearer &lt;token&gt;</code>. It will not be shown again.
+                </p>
+                <code className="token-box">{issuedTunnelToken.token}</code>
+              </div>
+              <div className="token-actions">
+                <button
+                  className="btn btn-primary"
+                  onClick={() => copyToken(issuedTunnelToken.token)}
+                >
+                  Copy Token
+                </button>
+                <button className="btn btn-secondary" onClick={() => setIssuedTunnelToken(null)}>
                   Dismiss
                 </button>
               </div>
@@ -504,6 +554,23 @@ export default function App() {
                     max={65535}
                     required
                   />
+                  {tunnelProtocol === "http" && (
+                    <>
+                      <select
+                        value={authMode}
+                        onChange={(e) => setAuthMode(e.target.value as "none" | "bearer")}
+                      >
+                        <option value="none">Gateway Auth: None (Public)</option>
+                        <option value="bearer">Gateway Auth: Bearer Token</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Allowed CIDRs (optional, e.g. 203.0.113.10/32)"
+                        value={allowedCidrs}
+                        onChange={(e) => setAllowedCidrs(e.target.value)}
+                      />
+                    </>
+                  )}
                   <button type="submit" className="btn btn-primary">
                     Add Tunnel
                   </button>
@@ -524,6 +591,7 @@ export default function App() {
                           <th>Protocol</th>
                           <th>Public Endpoint</th>
                           <th>Private Target</th>
+                          <th>Access Control</th>
                           <th>Status</th>
                           <th>Actions</th>
                         </tr>
@@ -541,11 +609,35 @@ export default function App() {
                             </td>
                             <td><code>{t.local_host}:{t.local_port}</code></td>
                             <td>
+                              {t.protocol === "http" ? (
+                                <div>
+                                  <span
+                                    className={`pill ${t.auth_mode === "bearer" ? "pill-ok" : "pill-muted"}`}
+                                  >
+                                    {t.auth_mode === "bearer" ? "bearer" : "public"}
+                                  </span>
+                                  {t.allowed_cidrs && (
+                                    <div className="muted small">{t.allowed_cidrs}</div>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="muted small">TCP (no gateway auth)</span>
+                              )}
+                            </td>
+                            <td>
                               <span className={`pill ${t.is_enabled ? "pill-ok" : "pill-muted"}`}>
                                 {t.is_enabled ? "enabled" : "disabled"}
                               </span>
                             </td>
                             <td className="actions-cell">
+                              {t.protocol === "http" && t.auth_mode === "bearer" && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => handleRotateTunnelToken(t)}
+                                >
+                                  Rotate Token
+                                </button>
+                              )}
                               <button
                                 className="btn btn-secondary btn-sm"
                                 onClick={() => handleToggleTunnel(t)}

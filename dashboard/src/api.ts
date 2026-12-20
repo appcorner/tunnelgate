@@ -73,6 +73,8 @@ export const api = {
       public_port?: number;
       local_host: string;
       local_port: number;
+      auth_mode?: "none" | "bearer";
+      allowed_cidrs?: string;
     }
   ) =>
     request<TunnelItem>("/api/tunnels", key, {
@@ -82,11 +84,21 @@ export const api = {
   updateTunnel: (
     key: string,
     id: string,
-    body: { is_enabled?: boolean; local_host?: string; local_port?: number }
+    body: {
+      is_enabled?: boolean;
+      local_host?: string;
+      local_port?: number;
+      auth_mode?: "none" | "bearer";
+      allowed_cidrs?: string | null;
+    }
   ) =>
     request<TunnelItem>(`/api/tunnels/${id}`, key, {
       method: "PATCH",
       body: JSON.stringify(body),
+    }),
+  rotateTunnelToken: (key: string, id: string) =>
+    request<TunnelItem>(`/api/tunnels/${id}/rotate-token`, key, {
+      method: "POST",
     }),
   deleteTunnel: (key: string, id: string) =>
     request<void>(`/api/tunnels/${id}`, key, { method: "DELETE" }),
